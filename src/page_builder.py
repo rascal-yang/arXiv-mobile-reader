@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import html
+import textwrap
+from pathlib import Path
+from urllib.parse import urlparse
+
+import requests
+from bs4 import BeautifulSoup, Tag
+from rapidfuzz import fuzz
+
+from .html_cleaner import CleanedPaper
+from .translator import TranslationPair
+from .utils import OUTPUT_PAPERS_DIR, collapse_whitespace, ensure_dirs, slug_for_file
+
+
+def _read_template(name: str) -> str:
+    template_path = Path(__file__).resolve().parents[1] / "templates" / name
+    return template_path.read_text(encoding="utf-8")
+
+
+def _render_pairs(pairs: list[TranslationPair]) -> str:
+    blocks = []
+    last_section = None
+    for pair in pairs:
+        section_html = ""
+        if pair.section and pair.section != last_section:
+            section_html = f'<h3 class="read-section">{html.escape(pair.section)}</h3>'
+            last_section = pair.section
+        if pair.kind == "media":
+            blocks.append(section_html + f'<div class="media-block">{pair.html}</div>')
+            continue
+        en_html = (
+            f'<div class="en original-fragment">{pair.html}</div>'
+            if pair.html
+            else f'<p class="en">{html.escape(pair.en)}</p>'
+        )
+        zh_html = (
+            f'<p class="zh">{_render_zh_with_math(pair.zh, pair.html)}</p>'
+            if pair.zh
+            else '<p class="zh muted">未启用翻译，显示英文原文。</p>'
+        )
+        blocks.append(
+            section_html
+            + '<div class="sentence-pair">'
+            + en_html
+            + zh_html
+            + "</div>"
+        )
+    return "\n".join(blocks)
+
+
+def _render_inline_translated_html(content_html: str, pairs: list[TranslationPair]) -> str:
+    soup = BeautifulSoup(content_html, "lxml")
+    text_pairs = [pair for pair in pairs if pair.kind == "text"]
+    pair_index = 0
+
+    for paragraph in soup.find_all("p"):
+        text = collapse_whitespace(paragraph.get_text(" ", strip=True))
+        if len(text) < 60:
+            continue
+        match_index = _find_matching_pair(text, text_pairs, pair_index)
+        if match_index is None:
+            continue
+        pair = text_pairs[match_index]
+        pair_index = match_index + 1
+        if pair_index >= len(text_pairs) + 1:
+            break
+        if not pair.zh:
+            continue
+
+        translation = soup.new_tag("div")
+        translation["class"] = "zh-inline"
+        fragment = BeautifulSoup(_render_zh_with_math(pair.zh, pair.html or str(paragraph)), "html.parser")
+        for child in list(fragment.contents):
+            translation.append(child)
+        paragraph.insert_after(translation)
+
+    for tag in soup.select(".ltx_title, .ltx_authors"):
+        tag.decompose()
+    if soup.body:
+        return soup.body.decode_contents()
+    return str(soup)
+
+
+def _find_matching_pair(text: str, pairs: list[TranslationPair], start_index: int) -> int | None:
+    if start_index >= len(pairs):
+        return None
+    search_end = min(len(pairs), start_index + 12)
+    best_index = None
+    best_score = 0
+    for index in range(start_index, search_end):
+        score = fuzz.token_set_ratio(text, pairs[index].en)
+        if score > best_score:
+            best_index = index
+            best_score = score
+    if best_score >= 78:
+        return best_index
+    return None
+
+
+def _math_candidates(math: Tag) -> list[str]:
+    candidates: list[str] = []
+    annotation = math.find("annotation")
+    for value in [
+        annotation.get_text(" ", strip=True) if annotation else "",
+        str(math.get("alttext") or ""),
+        math.get_text(" ", strip=True),
+    ]:
+        value = collapse_whitespace(value)
+        if not value:
+            continue
+        candidates.append(value)
+        candidates.append(value.replace("{", "").replace("}", ""))
+        candidates.append(value.replace("\\", ""))
+    return sorted(set(candidates), key=len, reverse=True)
+
+
+def _render_zh_with_math(text: str, source_html: str) -> str:
+    rendered = html.escape(text)
+    if not source_html:
+        return rendered
+
+    soup = BeautifulSoup(source_html, "lxml")
+    math_tags = [str(math) for math in soup.find_all("math")]
+    restored_placeholder = False
+    for index, math_html in enumerate(math_tags, 1):
+        placeholder = f"[MATH_{index}]"
+        if placeholder in rendered:
+            rendered = rendered.replace(placeholder, math_html)
+            restored_placeholder = True
+    if restored_placeholder:
+        return rendered
+
+    replacements: list[tuple[str, str]] = []
+    for math in soup.find_all("math"):
+        math_html = str(math)
+        for candidate in _math_candidates(math):
+            if len(candidate) >= 2:
+                replacements.append((html.escape(candidate), math_html))
+
+    used: set[str] = set()
+    for candidate, math_html in sorted(replacements, key=lambda item: len(item[0]), reverse=True):
+        if candidate in used:
+            continue
+        if candidate in rendered:
+            rendered = rendered.replace(candidate, math_html, 1)
+            used.add(candidate)
+    return rendered
+
+
+def _cell_text(cell: Tag) -> str:
+    soup = BeautifulSoup(str(cell), "lxml")
+    for math in soup.find_all("math"):
+        annotation = math.find("annotation")
+        replacement = ""
+        if annotation:
+            replacement = annotation.get_text(" ", strip=True)
+        elif math.get("alttext"):
+            replacement = str(math.get("alttext"))
+        else:
+            replacement = math.get_text(" ", strip=True)
+        math.replace_with(f" {replacement} ")
+    return collapse_whitespace(soup.get_text(" ", strip=True))
+
+
+def _table_rows(table: Tag) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for tr in table.find_all("tr"):
+        cells = tr.find_all(["th", "td"], recursive=False)
+        if not cells:
+            cells = tr.find_all(["th", "td"])
+        row = [_cell_text(cell) for cell in cells]
+        if any(row):
+            rows.append(row)
+    return rows
+
+
+def _svg_for_table(rows: list[list[str]]) -> str:
+    if not rows:
+        rows = [["Empty table"]]
+    columns = max(len(row) for row in rows)
+    cell_width = 220
+    padding_x = 12
+    line_height = 18
+    header_fill = "#eef3f6"
+    body_fill = "#ffffff"
+    stroke = "#d9e0e5"
+
+    normalized_rows: list[list[list[str]]] = []
+    row_heights: list[int] = []
+    for row in rows:
+        padded = row + [""] * (columns - len(row))
+        wrapped_cells = [
+            textwrap.wrap(cell, width=28, break_long_words=False, break_on_hyphens=False) or [""]
+            for cell in padded
+        ]
+        normalized_rows.append(wrapped_cells)
+        max_lines = max(len(lines) for lines in wrapped_cells)
+        row_heights.append(max(38, 14 + max_lines * line_height))
+
+    width = columns * cell_width
+    height = sum(row_heights)
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;font-size:14px;fill:#1f2933}</style>',
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="#fff"/>',
+    ]
+    y = 0
+    for row_index, wrapped_cells in enumerate(normalized_rows):
+        row_height = row_heights[row_index]
+        fill = header_fill if row_index == 0 else body_fill
+        x = 0
+        for lines in wrapped_cells:
+            parts.append(
+                f'<rect x="{x}" y="{y}" width="{cell_width}" height="{row_height}" fill="{fill}" stroke="{stroke}" stroke-width="1"/>'
+            )
+            text_y = y + 22
+            escaped_lines = [html.escape(line) for line in lines[:8]]
+            if len(lines) > 8:
+                escaped_lines[-1] = escaped_lines[-1] + "..."
+            parts.append(f'<text x="{x + padding_x}" y="{text_y}">')
+            for line_index, line in enumerate(escaped_lines):
+                dy = 0 if line_index == 0 else line_height
+                parts.append(f'<tspan x="{x + padding_x}" dy="{dy}">{line}</tspan>')
+            parts.append("</text>")
+            x += cell_width
+        y += row_height
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _replace_tables_with_images(rendered: str, output_path: Path, arxiv_id: str) -> str:
+    soup = BeautifulSoup(rendered, "lxml")
+    asset_dir = output_path.parent / "assets" / slug_for_file(arxiv_id)
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    table_index = 0
+
+    for table in list(soup.find_all("table")):
+        if table.parent is None:
+            continue
+        if table.find("math"):
+            continue
+        rows = _table_rows(table)
+        if not rows:
+            continue
+        table_index += 1
+        filename = f"table_{table_index:03d}.svg"
+        svg_path = asset_dir / filename
+        svg_path.write_text(_svg_for_table(rows), encoding="utf-8")
+        rel_path = f"assets/{slug_for_file(arxiv_id)}/{filename}"
+
+        figure = soup.new_tag("figure")
+        figure["class"] = "table-image"
+        img = soup.new_tag("img")
+        img["src"] = rel_path
+        img["alt"] = f"Table {table_index}"
+        figure.append(img)
+
+        wrapper = table.find_parent(class_="table-wrap")
+        if wrapper is not None:
+            wrapper.replace_with(figure)
+        else:
+            table.replace_with(figure)
+
+    return str(soup)
+
+
+def _extension_for_image(url: str, content_type: str) -> str:
+    suffix = Path(urlparse(url).path).suffix.lower()
+    if suffix in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}:
+        return suffix
+    if "svg" in content_type:
+        return ".svg"
+    if "jpeg" in content_type or "jpg" in content_type:
+        return ".jpg"
+    if "webp" in content_type:
+        return ".webp"
+    if "gif" in content_type:
+        return ".gif"
+    return ".png"
+
+
+def _localize_remote_images(rendered: str, output_path: Path, arxiv_id: str) -> str:
+    soup = BeautifulSoup(rendered, "lxml")
+    asset_dir = output_path.parent / "assets" / slug_for_file(arxiv_id)
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    image_index = 0
+    seen: dict[str, str] = {}
+
+    for img in soup.find_all("img"):
+        src = img.get("src") or ""
+        if not src.startswith(("http://", "https://")):
+            continue
+        if src in seen:
+            img["src"] = seen[src]
+            continue
+        try:
+            response = requests.get(
+                src,
+                headers={"User-Agent": "arxiv-mobile-reader/0.1"},
+                timeout=20,
+            )
+            response.raise_for_status()
+        except Exception:
+            continue
+
+        image_index += 1
+        extension = _extension_for_image(src, response.headers.get("content-type", ""))
+        filename = f"image_{image_index:03d}{extension}"
+        image_path = asset_dir / filename
+        image_path.write_bytes(response.content)
+        rel_path = f"assets/{slug_for_file(arxiv_id)}/{filename}"
+        seen[src] = rel_path
+        img["src"] = rel_path
+
+    return str(soup)
+
+
+def build_page(
+    paper: dict,
+    cleaned: CleanedPaper,
+    pairs: list[TranslationPair],
+    brief_summary: str,
+    source_url: str,
+) -> Path:
+    ensure_dirs()
+    style = _read_template("style.css")
+    template = _read_template("mobile_paper.html")
+    arxiv_id = paper["arxiv_id"]
+    output_path = OUTPUT_PAPERS_DIR / f"{slug_for_file(arxiv_id)}.html"
+
+    title = cleaned.title or paper["title"]
+    authors = cleaned.authors or paper.get("authors", [])
+    references_section = ""
+    if cleaned.references_html:
+        references_section = (
+            '<section class="paper-card references-card">'
+            "<details>"
+            "<summary>参考文献</summary>"
+            f"{cleaned.references_html}"
+            "</details>"
+            "</section>"
+        )
+    pair_html = _render_inline_translated_html(cleaned.content_html, pairs)
+    original_html = cleaned.content_html
+
+    rendered = template.format(
+        style=style,
+        title=html.escape(title),
+        arxiv_id=html.escape(arxiv_id),
+        authors=html.escape(", ".join(authors)),
+        published=html.escape(paper.get("published") or ""),
+        abs_url=html.escape(paper.get("abs_url") or f"https://arxiv.org/abs/{arxiv_id}"),
+        pdf_url=html.escape(paper.get("pdf_url") or f"https://arxiv.org/pdf/{arxiv_id}"),
+        source_url=html.escape(source_url),
+        brief_summary=html.escape(brief_summary),
+        bilingual_html=pair_html,
+        references_section=references_section,
+    )
+    rendered = _localize_remote_images(rendered, output_path, arxiv_id)
+    output_path.write_text(rendered, encoding="utf-8")
+    return output_path

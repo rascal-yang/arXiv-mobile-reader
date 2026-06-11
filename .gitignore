@@ -1,0 +1,17 @@
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Build/deploy caches
+.wrangler/
+
+# Generated paper data
+data/raw/
+output/
+*.mhtml

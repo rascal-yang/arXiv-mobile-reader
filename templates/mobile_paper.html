@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title}</title>
+  <style>
+{style}
+  </style>
+</head>
+<body>
+  <article class="paper-card paper-header">
+    <h1>{title}</h1>
+
+    <div class="meta">
+      <p>arXiv ID: {arxiv_id}</p>
+      <p>Authors: {authors}</p>
+      <p>Published: {published}</p>
+      <p><a href="{abs_url}">arXiv 原文</a></p>
+      <p><a href="{pdf_url}">PDF</a></p>
+      <p><a href="{source_url}">HTML 来源</a></p>
+    </div>
+  </article>
+
+  <section class="paper-card summary-card">
+    <h2>通勤速读</h2>
+    <p>{brief_summary}</p>
+  </section>
+
+  <section class="paper-card reading-card">
+    <h2>双语阅读</h2>
+    {bilingual_html}
+  </section>
+
+  {references_section}
+</body>
+</html>

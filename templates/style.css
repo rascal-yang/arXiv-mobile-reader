@@ -1,0 +1,472 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --main-width: 52rem;
+  --text-color: #202020;
+  --muted-color: #565656;
+  --link-text-color: #1f5f8b;
+  --border-color: #d9d9d9;
+  --paper-bg: #ffffff;
+  --page-bg: #f7f7f5;
+  --zh-bg: #f5f6f7;
+  --headings-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --text-font-family: "Noto Serif", Georgia, "Times New Roman", "Songti SC", "SimSun", serif;
+  --zh-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --math-font-family: "STIX Two Math", "Cambria Math", "Times New Roman", serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  background: var(--page-bg);
+}
+
+body {
+  margin: 0 auto;
+  padding: 24px 16px 42px;
+  max-width: calc(var(--main-width) + 2rem);
+  font-size: 16px;
+  line-height: 1.5rem;
+  font-family: var(--text-font-family);
+  font-weight: 300;
+  background: var(--page-bg);
+  color: var(--text-color);
+  text-rendering: optimizeLegibility;
+}
+
+.paper-card {
+  background: var(--paper-bg);
+  border: 1px solid #ececec;
+  border-radius: 6px;
+  padding: 18px 20px;
+  margin: 0 auto 18px;
+  max-width: var(--main-width);
+}
+
+.paper-header h1,
+.paper-card > h2 {
+  font-family: var(--headings-font-family);
+}
+
+.paper-header h1 {
+  font-size: 1.7rem;
+  line-height: 2.05rem;
+  font-weight: 400;
+  text-align: center;
+  margin: 0 0 1.25rem;
+  text-wrap: balance;
+}
+
+.meta {
+  color: var(--muted-color);
+  font-family: var(--text-font-family);
+  font-size: 0.92rem;
+  line-height: 1.45rem;
+  text-align: center;
+}
+
+.meta p {
+  margin: 0.2rem 0;
+}
+
+.summary-card {
+  font-size: 1rem;
+  line-height: 1.65rem;
+}
+
+.summary-card h2 {
+  color: var(--link-text-color);
+  font-size: 1.25rem;
+  line-height: 1.45rem;
+  font-weight: 700;
+  margin: 0 0 0.8rem;
+}
+
+.summary-card p {
+  margin: 0;
+}
+
+.reading-card {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.reading-card > h2 {
+  max-width: var(--main-width);
+  margin: 2.4rem auto 1.2rem;
+  color: var(--link-text-color);
+  font-size: 1.4rem;
+  line-height: 1.7rem;
+  font-weight: 700;
+}
+
+a,
+.ltx_ref {
+  color: var(--link-text-color);
+  text-decoration: none;
+  border-bottom: 1px dotted currentColor;
+  overflow-wrap: break-word;
+}
+
+a:hover,
+.ltx_ref:hover {
+  color: #174966;
+}
+
+.ltx_document {
+  margin: 2rem auto 0;
+  max-width: var(--main-width);
+  background: var(--paper-bg);
+  text-rendering: optimizeLegibility;
+}
+
+.ltx_abstract {
+  margin: 3.5rem 0 2rem;
+}
+
+.ltx_abstract .ltx_p,
+.ltx_acknowledgements,
+.ltx_para {
+  font-family: var(--text-font-family);
+  text-align: justify;
+  text-justify: inter-word;
+  hyphens: auto;
+  line-height: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.ltx_p {
+  display: block;
+  line-height: 1.5rem;
+  margin: 0;
+  text-indent: 0;
+  white-space: normal;
+}
+
+.ltx_text,
+.ltx_font_serif {
+  font-family: var(--text-font-family);
+  overflow-wrap: break-word;
+}
+
+.ltx_font_sansserif {
+  font-family: var(--headings-font-family);
+}
+
+.ltx_font_bold {
+  font-weight: 700;
+}
+
+.ltx_font_italic {
+  font-style: italic;
+}
+
+.ltx_title {
+  font-family: var(--headings-font-family);
+  font-weight: 400;
+  text-wrap: balance;
+}
+
+.ltx_title_abstract,
+.ltx_title_section,
+.ltx_title_appendix,
+.ltx_title_bibliography,
+.ltx_title_acknowledgements {
+  color: var(--text-color);
+  font-size: 1.4rem;
+  line-height: 1.65rem;
+  font-weight: 700;
+  margin: 2.5rem 0 1.5rem;
+}
+
+.ltx_title_subsection {
+  font-size: 1.2rem;
+  line-height: 1.45rem;
+  font-weight: 700;
+  margin: 2rem 0 1rem;
+}
+
+.ltx_title_subsubsection,
+.ltx_title_paragraph,
+.ltx_title_subparagraph {
+  font-size: 1rem;
+  line-height: 1.35rem;
+  font-weight: 700;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.ltx_section {
+  margin-bottom: 2.5rem;
+}
+
+.ltx_subsection {
+  margin-bottom: 2rem;
+}
+
+.ltx_paragraph {
+  margin-bottom: 1.2rem;
+}
+
+.ltx_tag_section,
+.ltx_tag_subsection,
+.ltx_tag_subsubsection,
+.ltx_tag_figure,
+.ltx_tag_table {
+  display: inline-block;
+  padding-right: 0.35rem;
+}
+
+.zh-inline {
+  margin: 0.55rem 0 1.45rem;
+  padding: 0.75rem 0.9rem 0.8rem;
+  color: #1d1d1d;
+  background: var(--zh-bg);
+  border-left: 3px solid #b8c3ca;
+  font-family: var(--zh-font-family);
+  font-size: 1rem;
+  line-height: 1.8rem;
+  font-weight: 400;
+  text-align: left;
+  hyphens: none;
+}
+
+.zh-inline p {
+  margin: 0;
+}
+
+.zh-inline + .ltx_para {
+  margin-top: 0;
+}
+
+.en {
+  color: var(--muted-color);
+  font-size: 0.95rem;
+  line-height: 1.55rem;
+}
+
+.zh {
+  color: #111;
+  font-family: var(--zh-font-family);
+  font-size: 1rem;
+  line-height: 1.8rem;
+  font-weight: 400;
+}
+
+.muted {
+  color: #777;
+  font-weight: 400;
+}
+
+.sentence-pair {
+  margin-bottom: 1.2em;
+  padding-bottom: 0.9em;
+  border-bottom: 1px solid #eee;
+}
+
+.media-block {
+  margin: 1.1em 0 1.4em;
+  padding: 10px 0;
+  border-bottom: 1px solid #eee;
+}
+
+.read-section {
+  color: #333;
+  border-left: 4px solid var(--link-text-color);
+  padding-left: 10px;
+}
+
+math,
+mjx-container {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  font-family: var(--math-font-family);
+  white-space: nowrap;
+}
+
+mtd {
+  padding: 0.1rem;
+}
+
+.zh math,
+.zh-inline math {
+  font-weight: 400;
+  vertical-align: middle;
+}
+
+img,
+.ltx_graphics {
+  max-width: 100%;
+  height: auto;
+}
+
+.ltx_graphics {
+  display: block;
+}
+
+.ltx_figure + .ltx_para,
+.ltx_flex_figure + .ltx_para {
+  clear: both;
+}
+
+:not(.ltx_flex_cell) > .ltx_figure,
+:not(.ltx_flex_cell) > .ltx_table {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin: 4rem auto;
+  max-width: 100%;
+}
+
+.ltx_flex_figure {
+  display: flex;
+  flex-flow: row wrap;
+  width: auto;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 0.25rem;
+  margin: 3rem auto;
+}
+
+.ltx_flex_cell {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.ltx_caption {
+  font-family: var(--text-font-family);
+}
+
+.ltx_figure .ltx_caption,
+.ltx_table .ltx_caption,
+.ltx_float .ltx_caption {
+  max-width: var(--main-width);
+  text-align: justify;
+  line-height: 1.5rem;
+  margin: 1.2rem 0 0;
+  font-size: 0.95rem;
+}
+
+.ltx_centering {
+  text-align: center;
+}
+
+.table-wrap,
+.ltx_tabular {
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 1rem 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  background: #fff;
+  font-family: var(--text-font-family);
+  font-size: 0.92rem;
+  line-height: 1.35rem;
+}
+
+td,
+th,
+.ltx_td,
+.ltx_th {
+  border: 1px solid var(--border-color);
+  padding: 0.25rem 0.45rem;
+  vertical-align: top;
+}
+
+pre,
+code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+details {
+  margin-top: 18px;
+}
+
+summary {
+  cursor: pointer;
+  font-family: var(--headings-font-family);
+  font-weight: 600;
+}
+
+.references-card {
+  font-size: 0.95rem;
+  line-height: 1.5rem;
+}
+
+.references-card .ltx_bibitem {
+  margin-bottom: 0.75rem;
+}
+
+.original-html {
+  font-size: 15px;
+  color: #333;
+}
+
+.original-html :is(.ltx_title, .ltx_authors, .ltx_abstract) {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  body {
+    padding: 14px 12px 32px;
+    font-size: 16px;
+  }
+
+  .paper-card {
+    padding: 14px 14px;
+  }
+
+  .paper-header h1 {
+    font-size: 1.45rem;
+    line-height: 1.8rem;
+  }
+
+  .reading-card > h2 {
+    margin-top: 2rem;
+  }
+
+  .ltx_document {
+    margin-top: 1.4rem;
+  }
+
+  .ltx_abstract .ltx_p,
+  .ltx_acknowledgements,
+  .ltx_para,
+  .ltx_p {
+    text-align: left;
+  }
+
+  .ltx_title_section,
+  .ltx_title_appendix,
+  .ltx_title_bibliography,
+  .ltx_title_acknowledgements,
+  .ltx_title_abstract {
+    font-size: 1.25rem;
+    line-height: 1.55rem;
+  }
+
+  :not(.ltx_flex_cell) > .ltx_figure,
+  :not(.ltx_flex_cell) > .ltx_table {
+    margin: 2.5rem auto;
+  }
+
+  .ltx_flex_figure {
+    margin: 2.5rem auto;
+  }
+
+  .zh-inline {
+    margin-bottom: 1.3rem;
+    padding: 0.7rem 0.75rem;
+    font-size: 1rem;
+    line-height: 1.75rem;
+  }
+}
