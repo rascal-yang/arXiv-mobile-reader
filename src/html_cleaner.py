@@ -4,7 +4,7 @@ import re
 import html as html_lib
 from dataclasses import dataclass
 from typing import Iterable
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -67,12 +67,17 @@ def _remove_unwanted(soup: BeautifulSoup) -> None:
 
 
 def _make_links_absolute(soup: BeautifulSoup, base_url: str) -> None:
-    absolute_base = base_url.rstrip("/") + "/"
+    document_base = base_url.rstrip("/")
+    directory_base = document_base + "/"
+    base_name = urlparse(document_base).path.rstrip("/").rsplit("/", 1)[-1]
     for tag in soup.find_all(["img", "a", "source"]):
         attr = "href" if tag.name == "a" else "src"
         value = tag.get(attr)
         if value:
-            tag[attr] = urljoin(absolute_base, value)
+            if base_name and str(value).startswith(f"{base_name}/"):
+                tag[attr] = urljoin(document_base, value)
+            else:
+                tag[attr] = urljoin(directory_base, value)
 
 
 def _wrap_tables(soup: BeautifulSoup) -> None:

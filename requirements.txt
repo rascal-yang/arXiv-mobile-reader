@@ -5,3 +5,4 @@ lxml
 python-dotenv
 rapidfuzz
 openai
+lark-oapi

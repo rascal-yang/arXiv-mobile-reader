@@ -20,6 +20,7 @@
 html {
   -webkit-text-size-adjust: 100%;
   background: var(--page-bg);
+  scroll-behavior: smooth;
 }
 
 body {
@@ -73,6 +74,25 @@ body {
 .summary-card {
   font-size: 1rem;
   line-height: 1.65rem;
+}
+
+.status-card {
+  border-color: #cfd9df;
+  background: #f6fafb;
+  font-family: var(--zh-font-family);
+  font-size: 0.96rem;
+  line-height: 1.55rem;
+}
+
+.status-card strong {
+  display: block;
+  color: var(--link-text-color);
+  margin-bottom: 0.25rem;
+}
+
+.status-card p {
+  margin: 0;
+  color: var(--muted-color);
 }
 
 .summary-card h2 {
@@ -406,6 +426,59 @@ summary {
   margin-bottom: 0.75rem;
 }
 
+.reader-nav {
+  position: fixed;
+  right: max(22px, calc((100vw - var(--main-width)) / 2 - 54px));
+  top: 18vh;
+  z-index: 20;
+  font-family: var(--zh-font-family);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.reader-nav-visible .reader-nav,
+.reader-nav:focus-within,
+.reader-fast-dragging .reader-nav {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.reader-scroll-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 56px;
+  border: 1px solid #cbd4d9;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 8px 24px rgba(31, 45, 54, 0.16);
+  color: var(--link-text-color);
+  font: 700 1.2rem/1 var(--zh-font-family);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.reader-fast-dragging .reader-scroll-button {
+  cursor: grabbing;
+  background: rgba(246, 250, 251, 0.98);
+  box-shadow: 0 10px 28px rgba(31, 45, 54, 0.22);
+}
+
+.reader-scroll-button:focus-visible {
+  outline: 2px solid var(--link-text-color);
+  outline-offset: 3px;
+}
+
+:is(.ltx_title_section, .ltx_title_appendix, .read-section, #paper-summary, #paper-reading) {
+  scroll-margin-top: 18px;
+}
+
 .original-html {
   font-size: 15px;
   color: #333;
@@ -468,5 +541,21 @@ summary {
     padding: 0.7rem 0.75rem;
     font-size: 1rem;
     line-height: 1.75rem;
+  }
+
+  .reader-nav {
+    right: 18px;
+    top: 16vh;
+  }
+
+  .reader-scroll-button {
+    width: 40px;
+    height: 52px;
+  }
+}
+
+@media (max-width: 760px) and (orientation: landscape) {
+  .reader-nav {
+    top: 22vh;
   }
 }

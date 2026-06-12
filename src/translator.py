@@ -4,7 +4,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Callable, Iterable
 
 from bs4 import BeautifulSoup
 from openai import OpenAI
@@ -144,6 +144,30 @@ def _batched_chunks(chunks: Iterable[TextChunk], max_batch_chars: int = 4200) ->
     return batches
 
 
+def _batched_chunks_by_count(
+    chunks: Iterable[TextChunk],
+    max_batch_items: int = 4,
+    max_batch_chars: int = 4200,
+) -> list[list[TextChunk]]:
+    batches: list[list[TextChunk]] = []
+    current: list[TextChunk] = []
+    current_len = 0
+    for chunk in chunks:
+        if chunk.kind != "text" or not chunk.en:
+            continue
+
+        chunk_len = len(chunk.en)
+        if current and (len(current) >= max_batch_items or current_len + chunk_len > max_batch_chars):
+            batches.append(current)
+            current = []
+            current_len = 0
+        current.append(chunk)
+        current_len += chunk_len
+    if current:
+        batches.append(current)
+    return batches
+
+
 def _parse_json_array(content: str) -> list[dict[str, str]]:
     content = content.strip()
     if content.startswith("```"):
@@ -201,40 +225,37 @@ def _translate_batch(config: LLMConfig, payload: list[dict[str, str]]) -> list[d
     return _parse_json_array(content)
 
 
-def translate_chunks(chunks: list[TextChunk]) -> list[TranslationPair]:
-    if not chunks:
-        return []
+def _translate_payload_with_fallback(
+    configs: list[LLMConfig],
+    payload: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    translated = None
+    errors: list[str] = []
+    for config in configs:
+        try:
+            translated = _translate_batch(config, payload)
+            break
+        except Exception as exc:
+            errors.append(f"{config.name}({config.model})：{exc}")
+    if translated is None:
+        raise UserFacingError("LLM 翻译失败：\n" + "\n".join(errors))
+    return translated
 
-    configs = _llm_configs_from_env()
-    translated_text_pairs: list[TranslationPair] = []
-    expanded = _expanded_chunks(chunks)
-    text_chunks = [chunk for chunk in expanded if chunk.kind == "text" and chunk.en]
-    batches = _batched_chunks(text_chunks)
 
-    for batch in batches:
-        payload = [{"section": item.section, "en": _text_with_math_placeholders(item)} for item in batch]
-        translated = None
-        errors: list[str] = []
-        for config in configs:
-            try:
-                translated = _translate_batch(config, payload)
-                break
-            except Exception as exc:
-                errors.append(f"{config.name}({config.model})：{exc}")
-        if translated is None:
-            raise UserFacingError("LLM 翻译失败：\n" + "\n".join(errors))
+def _translation_pair_from_item(source: TextChunk, item: dict[str, str]) -> TranslationPair:
+    return TranslationPair(
+        section=source.section,
+        en=collapse_whitespace(str(item.get("en") or source.en)),
+        zh=collapse_whitespace(str(item.get("zh") or "")),
+        html=source.html,
+        kind=source.kind,
+    )
 
-        for source, item in zip(batch, translated):
-            translated_text_pairs.append(
-                TranslationPair(
-                    section=source.section,
-                    en=collapse_whitespace(str(item.get("en") or source.en)),
-                    zh=collapse_whitespace(str(item.get("zh") or "")),
-                    html=source.html,
-                    kind=source.kind,
-                )
-            )
 
+def _ordered_pairs_from_translated(
+    expanded: list[TextChunk],
+    translated_text_pairs: list[TranslationPair],
+) -> list[TranslationPair]:
     ordered_pairs: list[TranslationPair] = []
     text_index = 0
     for chunk in expanded:
@@ -247,8 +268,68 @@ def translate_chunks(chunks: list[TextChunk]) -> list[TranslationPair]:
             continue
         if text_index < len(translated_text_pairs):
             ordered_pairs.append(translated_text_pairs[text_index])
-            text_index += 1
+        else:
+            ordered_pairs.append(
+                TranslationPair(
+                    section=chunk.section,
+                    en=chunk.en,
+                    zh="",
+                    html=chunk.html,
+                    kind=chunk.kind,
+                )
+            )
+        text_index += 1
     return ordered_pairs
+
+
+def translate_chunks(chunks: list[TextChunk]) -> list[TranslationPair]:
+    if not chunks:
+        return []
+
+    configs = _llm_configs_from_env()
+    translated_text_pairs: list[TranslationPair] = []
+    expanded = _expanded_chunks(chunks)
+    text_chunks = [chunk for chunk in expanded if chunk.kind == "text" and chunk.en]
+    batches = _batched_chunks(text_chunks)
+
+    for batch in batches:
+        payload = [{"section": item.section, "en": _text_with_math_placeholders(item)} for item in batch]
+        translated = _translate_payload_with_fallback(configs, payload)
+
+        for source, item in zip(batch, translated):
+            translated_text_pairs.append(_translation_pair_from_item(source, item))
+
+    return _ordered_pairs_from_translated(expanded, translated_text_pairs)
+
+
+def translate_chunks_progressively(
+    chunks: list[TextChunk],
+    *,
+    update_every: int = 4,
+    on_update: Callable[[list[TranslationPair], int, int], None] | None = None,
+) -> list[TranslationPair]:
+    if not chunks:
+        return []
+
+    configs = _llm_configs_from_env()
+    translated_text_pairs: list[TranslationPair] = []
+    expanded = _expanded_chunks(chunks)
+    text_chunks = [chunk for chunk in expanded if chunk.kind == "text" and chunk.en]
+    batches = _batched_chunks_by_count(text_chunks, max_batch_items=update_every)
+    total_text_chunks = len(text_chunks)
+
+    for batch in batches:
+        payload = [{"section": item.section, "en": _text_with_math_placeholders(item)} for item in batch]
+        translated = _translate_payload_with_fallback(configs, payload)
+
+        for source, item in zip(batch, translated):
+            translated_text_pairs.append(_translation_pair_from_item(source, item))
+
+        ordered_pairs = _ordered_pairs_from_translated(expanded, translated_text_pairs)
+        if on_update:
+            on_update(ordered_pairs, len(translated_text_pairs), total_text_chunks)
+
+    return _ordered_pairs_from_translated(expanded, translated_text_pairs)
 
 
 def build_fallback_pairs(chunks: list[TextChunk]) -> list[TranslationPair]:

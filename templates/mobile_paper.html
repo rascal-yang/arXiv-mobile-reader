@@ -8,7 +8,7 @@
 {style}
   </style>
 </head>
-<body>
+<body id="paper-top">
   <article class="paper-card paper-header">
     <h1>{title}</h1>
 
@@ -22,16 +22,19 @@
     </div>
   </article>
 
-  <section class="paper-card summary-card">
+  {status_html}
+
+  <section class="paper-card summary-card" id="paper-summary">
     <h2>通勤速读</h2>
     <p>{brief_summary}</p>
   </section>
 
-  <section class="paper-card reading-card">
+  <section class="paper-card reading-card" id="paper-reading">
     <h2>双语阅读</h2>
     {bilingual_html}
   </section>
 
   {references_section}
+  {reader_nav_html}
 </body>
 </html>

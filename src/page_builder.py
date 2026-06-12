@@ -149,6 +149,79 @@ def _render_zh_with_math(text: str, source_html: str) -> str:
     return rendered
 
 
+def _nav_label(text: str, max_length: int = 44) -> str:
+    label = collapse_whitespace(text)
+    if len(label) <= max_length:
+        return label
+    return label[: max_length - 1].rstrip() + "..."
+
+
+def _with_reader_nav(content_html: str) -> tuple[str, str]:
+    soup = BeautifulSoup(content_html, "lxml")
+    nav_items = [
+        ("paper-top", "顶部"),
+        ("paper-summary", "速读"),
+        ("paper-reading", "正文"),
+    ]
+    section_index = 0
+    seen_ids = set()
+
+    for heading in soup.select(".ltx_title_section, .ltx_title_appendix, .read-section, h2, h3"):
+        text = collapse_whitespace(heading.get_text(" ", strip=True))
+        if not text or text in {"双语阅读", "通勤速读"}:
+            continue
+        section_index += 1
+        existing_id = str(heading.get("id") or "")
+        anchor_id = existing_id or f"section-{section_index}"
+        while anchor_id in seen_ids:
+            section_index += 1
+            anchor_id = f"section-{section_index}"
+        seen_ids.add(anchor_id)
+        heading["id"] = anchor_id
+        nav_items.append((anchor_id, _nav_label(text)))
+        if len(nav_items) >= 15:
+            break
+
+    if soup.body:
+        updated_content = soup.body.decode_contents()
+    else:
+        updated_content = str(soup)
+
+    nav_html = (
+        '<nav class="reader-nav" aria-label="快速滚动">'
+        '<button class="reader-scroll-button" type="button" aria-label="拖动快速滚动">↕</button>'
+        '</nav>'
+        '<script>'
+        '(function(){'
+        'var nav=document.querySelector(".reader-nav");'
+        'var button=document.querySelector(".reader-scroll-button");'
+        'if(!nav||!button)return;'
+        'var root=document.documentElement;'
+        'var dragging=false;'
+        'var startY=0;'
+        'var moved=false;'
+        'var savedScrollBehavior="";'
+        'function maxScroll(){return Math.max(1,document.documentElement.scrollHeight-window.innerHeight);}'
+        'function track(){var margin=Math.max(56,Math.min(96,window.innerHeight*0.12));return{top:margin,bottom:window.innerHeight-margin};}'
+        'function clamp(value,min,max){return Math.min(max,Math.max(min,value));}'
+        'function setButtonCenter(y){var t=track();var h=nav.offsetHeight||56;nav.style.top=String(clamp(y,t.top,t.bottom)-h/2)+"px";}'
+        'function scrollFromClientY(y){var t=track();var center=clamp(y,t.top,t.bottom);var ratio=(center-t.top)/Math.max(1,t.bottom-t.top);setButtonCenter(center);window.scrollTo(0,maxScroll()*ratio);}'
+        'function update(){document.body.classList.toggle("reader-nav-visible",window.scrollY>80||dragging);if(dragging)return;var t=track();setButtonCenter(t.top+(window.scrollY/maxScroll())*(t.bottom-t.top));}'
+        'button.addEventListener("pointerdown",function(event){dragging=true;moved=false;startY=event.clientY;savedScrollBehavior=root.style.scrollBehavior;root.style.scrollBehavior="auto";button.setPointerCapture(event.pointerId);document.body.classList.add("reader-fast-dragging");scrollFromClientY(event.clientY);update();event.preventDefault();});'
+        'button.addEventListener("pointermove",function(event){if(!dragging)return;if(Math.abs(event.clientY-startY)>3)moved=true;scrollFromClientY(event.clientY);event.preventDefault();});'
+        'function stopDrag(event){if(!dragging)return;dragging=false;root.style.scrollBehavior=savedScrollBehavior;try{button.releasePointerCapture(event.pointerId);}catch(error){}document.body.classList.remove("reader-fast-dragging");update();event.preventDefault();}'
+        'button.addEventListener("pointerup",stopDrag);'
+        'button.addEventListener("pointercancel",stopDrag);'
+        'button.addEventListener("click",function(event){if(moved){event.preventDefault();return;}window.scrollTo({top:Math.min(maxScroll(),window.scrollY+window.innerHeight*0.82),behavior:"smooth"});});'
+        'window.addEventListener("scroll",update,{passive:true});'
+        'window.addEventListener("resize",update);'
+        'update();'
+        '})();'
+        '</script>'
+    )
+    return updated_content, nav_html
+
+
 def _cell_text(cell: Tag) -> str:
     soup = BeautifulSoup(str(cell), "lxml")
     for math in soup.find_all("math"):
@@ -303,7 +376,8 @@ def _localize_remote_images(rendered: str, output_path: Path, arxiv_id: str) -> 
                 timeout=20,
             )
             response.raise_for_status()
-        except Exception:
+        except Exception as exc:
+            print(f"[page-builder] image download failed: {src}: {exc}", flush=True)
             continue
 
         image_index += 1
@@ -324,6 +398,7 @@ def build_page(
     pairs: list[TranslationPair],
     brief_summary: str,
     source_url: str,
+    translation_status: str = "completed",
 ) -> Path:
     ensure_dirs()
     style = _read_template("style.css")
@@ -334,6 +409,21 @@ def build_page(
     title = cleaned.title or paper["title"]
     authors = cleaned.authors or paper.get("authors", [])
     references_section = ""
+    status_html = ""
+    if translation_status == "translating":
+        status_html = (
+            '<section class="paper-card status-card status-translating">'
+            "<strong>翻译进行中</strong>"
+            "<p>当前页面已可阅读英文原文。中文翻译完成后会覆盖同一链接，刷新页面即可查看。</p>"
+            "</section>"
+        )
+    elif translation_status == "disabled":
+        status_html = (
+            '<section class="paper-card status-card">'
+            "<strong>未启用翻译</strong>"
+            "<p>当前页面仅包含英文原文。</p>"
+            "</section>"
+        )
     if cleaned.references_html:
         references_section = (
             '<section class="paper-card references-card">'
@@ -344,6 +434,7 @@ def build_page(
             "</section>"
         )
     pair_html = _render_inline_translated_html(cleaned.content_html, pairs)
+    pair_html, reader_nav_html = _with_reader_nav(pair_html)
     original_html = cleaned.content_html
 
     rendered = template.format(
@@ -356,8 +447,10 @@ def build_page(
         pdf_url=html.escape(paper.get("pdf_url") or f"https://arxiv.org/pdf/{arxiv_id}"),
         source_url=html.escape(source_url),
         brief_summary=html.escape(brief_summary),
+        status_html=status_html,
         bilingual_html=pair_html,
         references_section=references_section,
+        reader_nav_html=reader_nav_html,
     )
     rendered = _localize_remote_images(rendered, output_path, arxiv_id)
     output_path.write_text(rendered, encoding="utf-8")
