@@ -172,11 +172,39 @@ DISCOVERY_WEB_SEARCH_ONLY=true
 5. 版本管理与发布：创建版本，提交审核，并在管理后台审核通过
 ```
 
-安装依赖后启动长连接机器人：
+安装依赖后可以前台启动长连接机器人，适合调试：
 
 ```bash
+source .venv/bin/activate
 pip install -r requirements.txt
 python -m src.feishu_bot
+```
+
+长期运行建议安装成用户级 systemd 服务。脚本会根据当前仓库路径、`.venv` Python 和当前 shell 里的 `npx` 路径生成 `~/.config/systemd/user/arxiv-feishu-bot.service`，执行 `daemon-reload`，启用自启动，并重启服务：
+
+```bash
+bash scripts/install_feishu_bot_service.sh
+```
+
+脚本默认会执行 `loginctl enable-linger 当前用户`，让 SSH 断开后用户级服务继续运行。如果系统不允许当前用户设置 linger，按脚本提示执行一次：
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+服务维护命令：
+
+```bash
+systemctl --user status arxiv-feishu-bot.service
+journalctl --user -u arxiv-feishu-bot.service -f
+systemctl --user restart arxiv-feishu-bot.service
+systemctl --user stop arxiv-feishu-bot.service
+```
+
+如果虚拟环境不在默认位置，可以指定 Python：
+
+```bash
+VENV_PYTHON=/path/to/.venv/bin/python bash scripts/install_feishu_bot_service.sh
 ```
 
 使用方式：
@@ -208,6 +236,12 @@ arxiv-mobile-reader/
   requirements.txt
   README.md
   .env.example
+
+  scripts/
+    install_feishu_bot_service.sh
+
+  systemd/
+    arxiv-feishu-bot.service.example
 
   src/
     arxiv_search.py

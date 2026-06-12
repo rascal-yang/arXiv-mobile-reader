@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import re
 import textwrap
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,6 +13,21 @@ from rapidfuzz import fuzz
 from .html_cleaner import CleanedPaper
 from .translator import TranslationPair
 from .utils import OUTPUT_PAPERS_DIR, collapse_whitespace, ensure_dirs, slug_for_file
+
+
+MATH_PLACEHOLDER_RE = re.compile(r"\[MATH_(\d+)\]")
+LOOSE_MATH_PLACEHOLDER_RE = re.compile(r"\\?\[\s*MATH\s*[_-]\s*(\d+)\s*\\?\]", re.IGNORECASE)
+FULL_MATH_RE = re.compile(r"<math\b[\s\S]*?</math>", re.IGNORECASE)
+MATH_TAG_RE = re.compile(r"</?math\b[^>]*>", re.IGNORECASE)
+MATH_ATTR_ARTIFACT_RE = re.compile(
+    r'\s*"?\s*(?:(?:class|display|id|intent|xref|alttext|encoding|stretchy|lspace|rspace)="[^"]*"\s*)+',
+    re.IGNORECASE,
+)
+MATHML_TAG_RE = re.compile(
+    r"</?(?:semantics|annotation(?:-xml)?|mrow|mi|mn|mo|msub|msup|msubsup|mover|munder|munderover|mtable|mtr|mtd|mpadded|mspace|mtext|apply|ci|csymbol|times|eq|minus|plus|divide|share|list)\b[^>]*>",
+    re.IGNORECASE,
+)
+ENCODED_TAG_RE = re.compile(r"&lt;/?[a-z][^&]*(?:&gt;|>)", re.IGNORECASE)
 
 
 def _read_template(name: str) -> str:
@@ -56,22 +72,29 @@ def _render_inline_translated_html(content_html: str, pairs: list[TranslationPai
     pair_index = 0
 
     for paragraph in soup.find_all("p"):
-        text = collapse_whitespace(paragraph.get_text(" ", strip=True))
+        text = _paragraph_text_with_math_placeholders(paragraph)
         if len(text) < 60:
             continue
         match_index = _find_matching_pair(text, text_pairs, pair_index)
         if match_index is None:
             continue
         pair = text_pairs[match_index]
-        pair_index = match_index + 1
-        if pair_index >= len(text_pairs) + 1:
-            break
         if not pair.zh:
+            pair_index = match_index + 1
             continue
+
+        combined_zh = [pair.zh]
+        source_html = pair.html or str(paragraph)
+        pair_index = match_index + 1
+        if pair.html:
+            while pair_index < len(text_pairs) and text_pairs[pair_index].html == pair.html:
+                if text_pairs[pair_index].zh:
+                    combined_zh.append(text_pairs[pair_index].zh)
+                pair_index += 1
 
         translation = soup.new_tag("div")
         translation["class"] = "zh-inline"
-        fragment = BeautifulSoup(_render_zh_with_math(pair.zh, pair.html or str(paragraph)), "html.parser")
+        fragment = BeautifulSoup(_render_zh_with_math(" ".join(combined_zh), source_html), "html.parser")
         for child in list(fragment.contents):
             translation.append(child)
         paragraph.insert_after(translation)
@@ -99,54 +122,147 @@ def _find_matching_pair(text: str, pairs: list[TranslationPair], start_index: in
     return None
 
 
+def _paragraph_text_with_math_placeholders(paragraph: Tag) -> str:
+    soup = BeautifulSoup(str(paragraph), "lxml")
+    math_index = 0
+    for math in soup.find_all("math"):
+        math_index += 1
+        math.replace_with(f" [MATH_{math_index}] ")
+    return collapse_whitespace(soup.get_text(" ", strip=True))
+
+
 def _math_candidates(math: Tag) -> list[str]:
     candidates: list[str] = []
-    annotation = math.find("annotation")
+    annotation = math.find("annotation", attrs={"encoding": "application/x-tex"}) or math.find("annotation")
     for value in [
         annotation.get_text(" ", strip=True) if annotation else "",
         str(math.get("alttext") or ""),
-        math.get_text(" ", strip=True),
     ]:
         value = collapse_whitespace(value)
         if not value:
             continue
-        candidates.append(value)
-        candidates.append(value.replace("{", "").replace("}", ""))
-        candidates.append(value.replace("\\", ""))
+        variants = {
+            value,
+            value.replace(" ", ""),
+            value.replace("\\,", ""),
+            value.replace("\\!", ""),
+            value.replace("\\left", "").replace("\\right", ""),
+        }
+        for candidate in variants:
+            if _is_safe_math_candidate(candidate):
+                candidates.append(candidate)
     return sorted(set(candidates), key=len, reverse=True)
 
 
+def _is_safe_math_candidate(value: str) -> bool:
+    value = value.strip()
+    if len(value) < 2:
+        return False
+    if "\\" in value:
+        return True
+    if any(marker in value for marker in ("_{", "^{", "_", "^", "\\", "mathbf", "mathcal", "mathrm")):
+        return True
+    return len(value) >= 5 and bool(re.search(r"[=+\-*/∑∏√≤≥≈]", value))
+
+
+def _math_inline_html(math: Tag) -> str:
+    soup = BeautifulSoup(str(math), "html.parser")
+    clone = soup.find("math")
+    if clone is None:
+        return ""
+
+    for tag in [clone, *clone.find_all(True)]:
+        for attr in ["id", "xref"]:
+            tag.attrs.pop(attr, None)
+
+    classes = clone.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    if "translated-math" not in classes:
+        classes.append("translated-math")
+    clone["class"] = classes
+    clone["display"] = "inline"
+    return str(clone)
+
+
+def _strip_math_attribute_artifacts(text: str) -> str:
+    cleaned = html.unescape(text)
+    cleaned = FULL_MATH_RE.sub(" ", cleaned)
+    cleaned = MATH_TAG_RE.sub(" ", cleaned)
+    cleaned = MATHML_TAG_RE.sub(" ", cleaned)
+    cleaned = ENCODED_TAG_RE.sub(" ", cleaned)
+    cleaned = MATH_ATTR_ARTIFACT_RE.sub(" ", cleaned)
+    cleaned = re.sub(r'\s*"[^"]*"\s*>', " ", cleaned)
+    cleaned = re.sub(r"\s*(?:</?[^>]+>)\s*", " ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([，。；：、,.!?])", r"\1", cleaned)
+    return cleaned.strip()
+
+
+def _normalize_translated_math_placeholders(text: str, source_html: str) -> str:
+    if not source_html:
+        return text
+
+    soup = BeautifulSoup(source_html, "lxml")
+    math_tags = soup.find_all("math")
+    if not math_tags:
+        return text
+
+    normalized = html.unescape(text)
+    normalized = LOOSE_MATH_PLACEHOLDER_RE.sub(lambda match: f"[MATH_{int(match.group(1))}]", normalized)
+    existing_indices = [int(match.group(1)) for match in MATH_PLACEHOLDER_RE.finditer(normalized)]
+    has_placeholders = bool(existing_indices)
+    math_index = 0
+
+    def replace_math_tag(match: re.Match[str]) -> str:
+        nonlocal math_index
+        if has_placeholders:
+            return " "
+        math_index += 1
+        if math_index <= len(math_tags):
+            return f" [MATH_{math_index}] "
+        return " "
+
+    normalized = FULL_MATH_RE.sub(replace_math_tag, normalized)
+    if not has_placeholders and "[MATH_" not in normalized:
+        normalized = MATH_TAG_RE.sub(replace_math_tag, normalized)
+
+    replacements: list[tuple[str, str]] = []
+    for index, math in enumerate(math_tags, 1):
+        placeholder = f"[MATH_{index}]"
+        for candidate in _math_candidates(math):
+            replacements.append((candidate, placeholder))
+
+    if replacements:
+        parts = MATH_PLACEHOLDER_RE.split(normalized)
+        rebuilt: list[str] = []
+        for part_index, part in enumerate(parts):
+            if part_index % 2 == 1:
+                rebuilt.append(f"[MATH_{int(part)}]")
+                continue
+            for candidate, placeholder in sorted(replacements, key=lambda item: len(item[0]), reverse=True):
+                part = part.replace(candidate, placeholder)
+            rebuilt.append(part)
+        normalized = "".join(rebuilt)
+
+    return normalized
+
+
 def _render_zh_with_math(text: str, source_html: str) -> str:
-    rendered = html.escape(text)
+    text = _normalize_translated_math_placeholders(text, source_html)
+    rendered = html.escape(_strip_math_attribute_artifacts(text))
     if not source_html:
         return rendered
 
     soup = BeautifulSoup(source_html, "lxml")
-    math_tags = [str(math) for math in soup.find_all("math")]
-    restored_placeholder = False
+    math_tags = [_math_inline_html(math) for math in soup.find_all("math")]
     for index, math_html in enumerate(math_tags, 1):
+        if not math_html:
+            continue
         placeholder = f"[MATH_{index}]"
         if placeholder in rendered:
             rendered = rendered.replace(placeholder, math_html)
-            restored_placeholder = True
-    if restored_placeholder:
-        return rendered
-
-    replacements: list[tuple[str, str]] = []
-    for math in soup.find_all("math"):
-        math_html = str(math)
-        for candidate in _math_candidates(math):
-            if len(candidate) >= 2:
-                replacements.append((html.escape(candidate), math_html))
-
-    used: set[str] = set()
-    for candidate, math_html in sorted(replacements, key=lambda item: len(item[0]), reverse=True):
-        if candidate in used:
-            continue
-        if candidate in rendered:
-            rendered = rendered.replace(candidate, math_html, 1)
-            used.add(candidate)
-    return rendered
+    return MATH_PLACEHOLDER_RE.sub("", rendered)
 
 
 def _nav_label(text: str, max_length: int = 44) -> str:
@@ -201,21 +317,28 @@ def _with_reader_nav(content_html: str) -> tuple[str, str]:
         'var startY=0;'
         'var moved=false;'
         'var savedScrollBehavior="";'
+        'var hideTimer=0;'
         'function maxScroll(){return Math.max(1,document.documentElement.scrollHeight-window.innerHeight);}'
         'function track(){var margin=Math.max(56,Math.min(96,window.innerHeight*0.12));return{top:margin,bottom:window.innerHeight-margin};}'
         'function clamp(value,min,max){return Math.min(max,Math.max(min,value));}'
         'function setButtonCenter(y){var t=track();var h=nav.offsetHeight||56;nav.style.top=String(clamp(y,t.top,t.bottom)-h/2)+"px";}'
+        'function updatePosition(){var t=track();setButtonCenter(t.top+(window.scrollY/maxScroll())*(t.bottom-t.top));}'
+        'function hideNav(){clearTimeout(hideTimer);if(!dragging)document.body.classList.remove("reader-nav-visible");}'
+        'function revealNav(){clearTimeout(hideTimer);if(window.scrollY<=80&&!dragging){hideNav();return;}document.body.classList.add("reader-nav-visible");if(!dragging)hideTimer=window.setTimeout(hideNav,900);}'
         'function scrollFromClientY(y){var t=track();var center=clamp(y,t.top,t.bottom);var ratio=(center-t.top)/Math.max(1,t.bottom-t.top);setButtonCenter(center);window.scrollTo(0,maxScroll()*ratio);}'
-        'function update(){document.body.classList.toggle("reader-nav-visible",window.scrollY>80||dragging);if(dragging)return;var t=track();setButtonCenter(t.top+(window.scrollY/maxScroll())*(t.bottom-t.top));}'
-        'button.addEventListener("pointerdown",function(event){dragging=true;moved=false;startY=event.clientY;savedScrollBehavior=root.style.scrollBehavior;root.style.scrollBehavior="auto";button.setPointerCapture(event.pointerId);document.body.classList.add("reader-fast-dragging");scrollFromClientY(event.clientY);update();event.preventDefault();});'
+        'function update(){updatePosition();if(dragging){document.body.classList.add("reader-nav-visible");return;}revealNav();}'
+        'button.addEventListener("pointerdown",function(event){dragging=true;moved=false;startY=event.clientY;savedScrollBehavior=root.style.scrollBehavior;root.style.scrollBehavior="auto";button.setPointerCapture(event.pointerId);document.body.classList.add("reader-fast-dragging");scrollFromClientY(event.clientY);revealNav();event.preventDefault();});'
         'button.addEventListener("pointermove",function(event){if(!dragging)return;if(Math.abs(event.clientY-startY)>3)moved=true;scrollFromClientY(event.clientY);event.preventDefault();});'
-        'function stopDrag(event){if(!dragging)return;dragging=false;root.style.scrollBehavior=savedScrollBehavior;try{button.releasePointerCapture(event.pointerId);}catch(error){}document.body.classList.remove("reader-fast-dragging");update();event.preventDefault();}'
+        'function stopDrag(event){if(!dragging)return;dragging=false;root.style.scrollBehavior=savedScrollBehavior;try{button.releasePointerCapture(event.pointerId);}catch(error){}document.body.classList.remove("reader-fast-dragging");updatePosition();revealNav();event.preventDefault();}'
         'button.addEventListener("pointerup",stopDrag);'
         'button.addEventListener("pointercancel",stopDrag);'
         'button.addEventListener("click",function(event){if(moved){event.preventDefault();return;}window.scrollTo({top:Math.min(maxScroll(),window.scrollY+window.innerHeight*0.82),behavior:"smooth"});});'
         'window.addEventListener("scroll",update,{passive:true});'
-        'window.addEventListener("resize",update);'
-        'update();'
+        'window.addEventListener("resize",function(){updatePosition();});'
+        'window.addEventListener("wheel",revealNav,{passive:true});'
+        'window.addEventListener("touchmove",revealNav,{passive:true});'
+        'updatePosition();'
+        'hideNav();'
         '})();'
         '</script>'
     )

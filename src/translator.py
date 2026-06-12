@@ -20,7 +20,7 @@ SYSTEM_PROMPT = """你是科研论文翻译助手。
 2. 不要省略公式编号、变量名、引用编号
 3. 不要胡乱改写实验结论
 4. 中文适合手机阅读
-5. 如果原文中出现 [MATH_1]、[MATH_2] 这类公式占位符，必须在中文译文 zh 中原样保留，不要翻译、删除或改写
+5. 公式只允许使用 [MATH_1]、[MATH_2] 这类占位符表示；中文译文 zh 中必须原样保留占位符，不要翻译、删除、改写，也不要把占位符展开成 LaTeX、MathML、$...$ 或 \\(...\\)
 6. 输出 JSON 数组，每项包含 en 和 zh"""
 
 
@@ -111,13 +111,14 @@ def _expanded_chunks(chunks: Iterable[TextChunk]) -> list[TextChunk]:
         if chunk.kind != "text" or not chunk.en:
             expanded.append(chunk)
             continue
-        parts = _split_long_text(chunk.en)
+        source_text = _text_with_math_placeholders(chunk)
+        parts = _split_long_text(source_text)
         for text in parts:
             expanded.append(
                 TextChunk(
                     section=chunk.section,
                     en=text,
-                    html=chunk.html if len(parts) == 1 else "",
+                    html=chunk.html,
                     kind=chunk.kind,
                 )
             )
@@ -188,6 +189,8 @@ def _parse_json_array(content: str) -> list[dict[str, str]]:
 def _text_with_math_placeholders(chunk: TextChunk) -> str:
     if not chunk.html:
         return chunk.en
+    if "[MATH_" in chunk.en:
+        return chunk.en
     soup = BeautifulSoup(chunk.html, "lxml")
     math_index = 0
     for math in soup.find_all("math"):
@@ -209,6 +212,7 @@ def _translate_batch(config: LLMConfig, payload: list[dict[str, str]]) -> list[d
                 "content": (
                     "请逐段翻译以下 JSON 数组，保持数组长度和 en 原文不变。"
                     "如果 en 中有 [MATH_1]、[MATH_2] 这类占位符，zh 必须原样保留这些占位符。"
+                    "不要输出裸 LaTeX、MathML、$...$ 或 \\(...\\) 公式；公式位置只保留对应 [MATH_n]。"
                     "输出 JSON 数组，每项包含 en 和 zh：\n"
                     + json.dumps(payload, ensure_ascii=False)
                 ),

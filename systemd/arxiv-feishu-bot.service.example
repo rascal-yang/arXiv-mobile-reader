@@ -1,0 +1,19 @@
+# Example only. Prefer running scripts/install_feishu_bot_service.sh,
+# which generates a user-specific unit with absolute local paths.
+
+[Unit]
+Description=arxiv-mobile-reader Feishu bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/arxiv-mobile-reader
+ExecStart=/path/to/arxiv-mobile-reader/.venv/bin/python -m src.feishu_bot
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/path/to/node/bin:/path/to/arxiv-mobile-reader/.venv/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

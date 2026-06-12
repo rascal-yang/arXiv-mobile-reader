@@ -8,7 +8,7 @@
   --muted-color: #565656;
   --link-text-color: #1f5f8b;
   --border-color: #d9d9d9;
-  --paper-bg: #ffffff;
+  --paper-bg: #f7f7f5;
   --page-bg: #f7f7f5;
   --zh-bg: #f5f6f7;
   --headings-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -21,12 +21,17 @@ html {
   -webkit-text-size-adjust: 100%;
   background: var(--page-bg);
   scroll-behavior: smooth;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 body {
   margin: 0 auto;
   padding: 24px 16px 42px;
+  width: 100%;
   max-width: calc(var(--main-width) + 2rem);
+  overflow-x: hidden;
   font-size: 16px;
   line-height: 1.5rem;
   font-family: var(--text-font-family);
@@ -42,7 +47,9 @@ body {
   border-radius: 6px;
   padding: 18px 20px;
   margin: 0 auto 18px;
+  width: 100%;
   max-width: var(--main-width);
+  min-width: 0;
 }
 
 .paper-header h1,
@@ -112,6 +119,9 @@ body {
   border-radius: 0;
   padding: 0;
   background: transparent;
+  width: 100%;
+  max-width: 100%;
+  overflow: visible;
 }
 
 .reading-card > h2 {
@@ -138,7 +148,9 @@ a:hover,
 
 .ltx_document {
   margin: 2rem auto 0;
+  width: 100%;
   max-width: var(--main-width);
+  min-width: 0;
   background: var(--paper-bg);
   text-rendering: optimizeLegibility;
 }
@@ -317,6 +329,13 @@ mtd {
   vertical-align: middle;
 }
 
+.math-inline {
+  display: inline;
+  font-family: var(--math-font-family);
+  font-size: 0.95em;
+  white-space: nowrap;
+}
+
 img,
 .ltx_graphics {
   max-width: 100%;
@@ -339,7 +358,9 @@ img,
   align-items: center;
   text-align: center;
   margin: 4rem auto;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
 }
 
 .ltx_flex_figure {
@@ -375,18 +396,31 @@ img,
   text-align: center;
 }
 
-.table-wrap,
-.ltx_tabular {
+.table-wrap {
+  display: block;
   overflow-x: auto;
+  overflow-y: hidden;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
   margin: 1rem 0;
+  align-self: stretch;
+  text-align: left;
+  scroll-padding-left: 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ltx_tabular {
+  max-width: 100%;
 }
 
 table {
   border-collapse: collapse;
   width: max-content;
   min-width: 100%;
-  background: #fff;
+  margin-left: 0;
+  margin-right: auto;
+  background: var(--paper-bg);
   font-family: var(--text-font-family);
   font-size: 0.92rem;
   line-height: 1.35rem;
@@ -439,7 +473,6 @@ summary {
 }
 
 .reader-nav-visible .reader-nav,
-.reader-nav:focus-within,
 .reader-fast-dragging .reader-nav {
   opacity: 1;
   pointer-events: auto;
@@ -489,6 +522,12 @@ summary {
 }
 
 @media (max-width: 760px) {
+  html,
+  body {
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
   body {
     padding: 14px 12px 32px;
     font-size: 16px;
@@ -496,6 +535,7 @@ summary {
 
   .paper-card {
     padding: 14px 14px;
+    max-width: 100%;
   }
 
   .paper-header h1 {
@@ -508,7 +548,10 @@ summary {
   }
 
   .ltx_document {
+    width: 100%;
+    max-width: 100%;
     margin-top: 1.4rem;
+    overflow-x: hidden;
   }
 
   .ltx_abstract .ltx_p,
@@ -530,10 +573,54 @@ summary {
   :not(.ltx_flex_cell) > .ltx_figure,
   :not(.ltx_flex_cell) > .ltx_table {
     margin: 2.5rem auto;
+    max-width: 100%;
+    overflow-x: visible;
+    align-items: stretch;
   }
 
   .ltx_flex_figure {
     margin: 2.5rem auto;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .ltx_flex_cell,
+  .ltx_float,
+  .ltx_picture,
+  .ltx_equation,
+  .ltx_equationgroup,
+  .ltx_para,
+  .ltx_p {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .ltx_equation,
+  .ltx_equationgroup,
+  .ltx_picture,
+  mjx-container,
+  math {
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .ltx_caption,
+  .ltx_figure .ltx_caption,
+  .ltx_table .ltx_caption,
+  .ltx_float .ltx_caption {
+    max-width: 100%;
+  }
+
+  .ltx_table .table-wrap,
+  .ltx_table .ltx_tabular {
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0;
+    margin-right: 0;
+  }
+
+  .ltx_table .table-wrap {
+    overflow-x: auto;
   }
 
   .zh-inline {
