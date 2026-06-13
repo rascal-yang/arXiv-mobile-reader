@@ -22,6 +22,8 @@ from .arxiv_search import (
 )
 from .utils import UserFacingError, collapse_whitespace
 
+DEFAULT_LLM_BASE_URL = "https://api.deepseek.com"
+
 
 QUERY_SYSTEM_PROMPT = """你是 arXiv 检索 query 生成器。
 
@@ -255,19 +257,9 @@ def _without_excluded(result: DiscoveryResult, excluded: set[str], max_results: 
 
 
 def _llm_config_from_env() -> DiscoveryLLMConfig:
-    api_key = (
-        os.getenv("DISCOVERY_LLM_API_KEY")
-        or os.getenv("BACKUP_LLM_API_KEY")
-        or os.getenv("DEEPSEEK_API_KEY")
-        or os.getenv("LLM_API_KEY")
-    )
-    model = os.getenv("DISCOVERY_LLM_MODEL") or os.getenv("BACKUP_LLM_MODEL") or os.getenv("LLM_MODEL")
-    base_url = (
-        os.getenv("DISCOVERY_LLM_BASE_URL")
-        or os.getenv("BACKUP_LLM_BASE_URL")
-        or os.getenv("LLM_BASE_URL")
-        or "https://api.deepseek.com"
-    )
+    api_key = os.getenv("DISCOVERY_LLM_API_KEY") or os.getenv("LLM_API_KEY")
+    model = os.getenv("DISCOVERY_LLM_MODEL") or os.getenv("LLM_MODEL")
+    base_url = os.getenv("DISCOVERY_LLM_BASE_URL") or os.getenv("LLM_BASE_URL") or DEFAULT_LLM_BASE_URL
     if not api_key or not model:
         raise UserFacingError("缺少 DISCOVERY_LLM_API_KEY/DISCOVERY_LLM_MODEL，且没有可复用的 LLM 配置。")
     return DiscoveryLLMConfig(

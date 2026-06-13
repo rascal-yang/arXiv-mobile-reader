@@ -23,6 +23,8 @@ SYSTEM_PROMPT = """你是科研论文翻译助手。
 5. 公式只允许使用 [MATH_1]、[MATH_2] 这类占位符表示；中文译文 zh 中必须原样保留占位符，不要翻译、删除、改写，也不要把占位符展开成 LaTeX、MathML、$...$ 或 \\(...\\)
 6. 输出 JSON 数组，每项包含 en 和 zh"""
 
+DEFAULT_LLM_BASE_URL = "https://api.deepseek.com"
+
 
 @dataclass
 class TranslationPair:
@@ -50,41 +52,21 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on", "enabled"}
 
 
-def _llm_configs_from_env() -> list[LLMConfig]:
-    configs: list[LLMConfig] = []
-
-    primary_api_key = os.getenv("LLM_API_KEY")
-    primary_model = os.getenv("LLM_MODEL")
-    if primary_api_key and primary_model:
-        configs.append(
-            LLMConfig(
-                name="primary",
-                api_key=primary_api_key,
-                model=primary_model,
-                base_url=os.getenv("LLM_BASE_URL") or None,
-            )
-        )
-
-    backup_api_key = os.getenv("BACKUP_LLM_API_KEY") or os.getenv("DEEPSEEK_API_KEY")
-    backup_model = os.getenv("BACKUP_LLM_MODEL") or "deepseek-v4-pro"
-    if backup_api_key and backup_model:
-        configs.append(
-            LLMConfig(
-                name="backup",
-                api_key=backup_api_key,
-                model=backup_model,
-                base_url=os.getenv("BACKUP_LLM_BASE_URL") or "https://api.deepseek.com",
-                reasoning_effort=os.getenv("BACKUP_LLM_REASONING_EFFORT") or "high",
-                thinking_enabled=_env_bool("BACKUP_LLM_ENABLE_THINKING", default=True),
-            )
-        )
-
-    if not configs:
+def _llm_config_from_env() -> LLMConfig:
+    api_key = os.getenv("LLM_API_KEY")
+    model = os.getenv("LLM_MODEL")
+    if not api_key or not model:
         raise UserFacingError(
-            "缺少 LLM_API_KEY/LLM_MODEL，且没有配置 BACKUP_LLM_API_KEY 或 DEEPSEEK_API_KEY。"
-            "可设置环境变量，或使用 --no-translate。"
+            "缺少 LLM_API_KEY/LLM_MODEL。请在 .env 中配置 DeepSeek 官方接口，或使用 --no-translate。"
         )
-    return configs
+    return LLMConfig(
+        name="llm",
+        api_key=api_key,
+        model=model,
+        base_url=os.getenv("LLM_BASE_URL") or DEFAULT_LLM_BASE_URL,
+        reasoning_effort=os.getenv("LLM_REASONING_EFFORT") or None,
+        thinking_enabled=_env_bool("LLM_ENABLE_THINKING", default=False),
+    )
 
 
 def _split_long_text(text: str, max_chars: int = 1800) -> list[str]:
@@ -229,21 +211,11 @@ def _translate_batch(config: LLMConfig, payload: list[dict[str, str]]) -> list[d
     return _parse_json_array(content)
 
 
-def _translate_payload_with_fallback(
-    configs: list[LLMConfig],
-    payload: list[dict[str, str]],
-) -> list[dict[str, str]]:
-    translated = None
-    errors: list[str] = []
-    for config in configs:
-        try:
-            translated = _translate_batch(config, payload)
-            break
-        except Exception as exc:
-            errors.append(f"{config.name}({config.model})：{exc}")
-    if translated is None:
-        raise UserFacingError("LLM 翻译失败：\n" + "\n".join(errors))
-    return translated
+def _translate_payload(config: LLMConfig, payload: list[dict[str, str]]) -> list[dict[str, str]]:
+    try:
+        return _translate_batch(config, payload)
+    except Exception as exc:
+        raise UserFacingError(f"LLM 翻译失败：{config.name}({config.model})：{exc}") from exc
 
 
 def _translation_pair_from_item(source: TextChunk, item: dict[str, str]) -> TranslationPair:
@@ -290,7 +262,7 @@ def translate_chunks(chunks: list[TextChunk]) -> list[TranslationPair]:
     if not chunks:
         return []
 
-    configs = _llm_configs_from_env()
+    config = _llm_config_from_env()
     translated_text_pairs: list[TranslationPair] = []
     expanded = _expanded_chunks(chunks)
     text_chunks = [chunk for chunk in expanded if chunk.kind == "text" and chunk.en]
@@ -298,7 +270,7 @@ def translate_chunks(chunks: list[TextChunk]) -> list[TranslationPair]:
 
     for batch in batches:
         payload = [{"section": item.section, "en": _text_with_math_placeholders(item)} for item in batch]
-        translated = _translate_payload_with_fallback(configs, payload)
+        translated = _translate_payload(config, payload)
 
         for source, item in zip(batch, translated):
             translated_text_pairs.append(_translation_pair_from_item(source, item))
@@ -315,7 +287,7 @@ def translate_chunks_progressively(
     if not chunks:
         return []
 
-    configs = _llm_configs_from_env()
+    config = _llm_config_from_env()
     translated_text_pairs: list[TranslationPair] = []
     expanded = _expanded_chunks(chunks)
     text_chunks = [chunk for chunk in expanded if chunk.kind == "text" and chunk.en]
@@ -324,7 +296,7 @@ def translate_chunks_progressively(
 
     for batch in batches:
         payload = [{"section": item.section, "en": _text_with_math_placeholders(item)} for item in batch]
-        translated = _translate_payload_with_fallback(configs, payload)
+        translated = _translate_payload(config, payload)
 
         for source, item in zip(batch, translated):
             translated_text_pairs.append(_translation_pair_from_item(source, item))

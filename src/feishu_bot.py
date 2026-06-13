@@ -22,6 +22,9 @@ from .paper_job import (
 from .utils import UserFacingError, collapse_whitespace, is_arxiv_id
 
 
+AT_TAG_RE = re.compile(r"<at\b[^>]*>.*?</at>", re.IGNORECASE)
+AT_TOKEN_RE = re.compile(r"@_user_\d+|@_all\b|@all\b", re.IGNORECASE)
+
 HELP_TEXT = """把论文标题或 arXiv ID 发给我，我会生成手机阅读版。
 
 私聊：直接发送 2401.12345，或发送论文标题后按候选结果确认
@@ -132,10 +135,27 @@ def _strip_mentions(text: str, mentions: list[dict[str, Any]]) -> str:
         name = str(mention.get("name") or "")
         if key:
             cleaned = cleaned.replace(key, " ")
+            cleaned = cleaned.replace(f"@{key}", " ")
         if name:
             cleaned = cleaned.replace(f"@{name}", " ")
             cleaned = cleaned.replace(name, " ")
+    cleaned = AT_TAG_RE.sub(" ", cleaned)
+    cleaned = AT_TOKEN_RE.sub(" ", cleaned)
     return collapse_whitespace(cleaned)
+
+
+def _has_inline_at_marker(text: str) -> bool:
+    return bool(AT_TAG_RE.search(text) or AT_TOKEN_RE.search(text))
+
+
+def _group_requires_mention() -> bool:
+    return _env_bool("FEISHU_BOT_GROUP_REQUIRE_MENTION", True)
+
+
+def _group_message_mentions_bot(message: IncomingMessage) -> bool:
+    # Feishu normally fills message.mentions for @bot messages. Some tenants or
+    # SDK payload variants only leave an inline <at> or @_user_ marker in text.
+    return bool(message.mentions or _has_inline_at_marker(message.text))
 
 
 def _is_duplicate(message_id: str) -> bool:
@@ -151,13 +171,25 @@ def _is_duplicate(message_id: str) -> bool:
 
 def _parse_request(message: IncomingMessage, *, allow_unmentioned_group_reply: bool = False) -> tuple[str, bool] | None:
     if message.message_type != "text":
+        print(f"[feishu-bot] ignored non-text message type={message.message_type}", flush=True)
         return None
 
-    if message.chat_type == "group" and not message.mentions and not allow_unmentioned_group_reply:
-        return None
+    if message.chat_type == "group" and _group_requires_mention() and not allow_unmentioned_group_reply:
+        if not _group_message_mentions_bot(message):
+            print(
+                "[feishu-bot] ignored group message without @ mention "
+                f"chat_id={message.chat_id} text={message.text!r}",
+                flush=True,
+            )
+            return None
 
     text = _strip_mentions(message.text, message.mentions)
     if not text:
+        print(
+            f"[feishu-bot] ignored empty text after mention stripping "
+            f"chat_type={message.chat_type} mentions={len(message.mentions)}",
+            flush=True,
+        )
         return None
 
     lowered = text.lower()
@@ -451,7 +483,8 @@ def main() -> int:
                 return
             print(
                 f"[feishu-bot] received message id={message.message_id} "
-                f"chat_type={message.chat_type} type={message.message_type} text={message.text!r}",
+                f"chat_type={message.chat_type} type={message.message_type} "
+                f"mentions={len(message.mentions)} text={message.text!r}",
                 flush=True,
             )
 
