@@ -153,17 +153,21 @@ DISCOVERY_WEB_SEARCH_ONLY=true
 
 ## 4. 启动服务
 
-前台一行启动飞书长连接机器人，适合调试：
+飞书长连接机器人必须有一个持续运行的进程，才能接收私聊或群聊里的消息。调试时可以前台启动；正式使用建议安装成用户级 `systemd` 服务，这样关闭终端或 SSH 断开后仍会继续运行。
+
+前台启动，适合调试：
 
 ```bash
 ./.venv/bin/python -m src.feishu_bot
 ```
 
-长期运行用安装脚本，一行命令安装并重启用户级 systemd 服务：
+正式长期运行推荐用这一条命令安装并启动服务：
 
 ```bash
 bash scripts/install_feishu_bot_service.sh
 ```
+
+这条命令会生成用户级 `systemd` 服务、设置开机后自动启动、立即重启机器人，并尽量自动执行 `loginctl enable-linger 当前用户`。`linger` 开启后，即使关闭终端或 SSH 断开，用户级服务也会继续运行。
 
 脚本会根据当前仓库路径、`.venv` Python 和当前 shell 里的 `npx` 路径生成：
 
@@ -171,10 +175,16 @@ bash scripts/install_feishu_bot_service.sh
 ~/.config/systemd/user/arxiv-feishu-bot.service
 ```
 
-脚本会执行 `systemctl --user daemon-reload`，启用自启动，并重启服务。默认还会执行 `loginctl enable-linger 当前用户`，让 SSH 断开后用户级服务继续运行。如果系统不允许当前用户设置 linger，按脚本提示执行一次：
+如果系统不允许当前用户自动设置 `linger`，脚本会给出提示。先执行一次：
 
 ```bash
 sudo loginctl enable-linger "$USER"
+```
+
+然后重新运行安装脚本：
+
+```bash
+bash scripts/install_feishu_bot_service.sh
 ```
 
 如果虚拟环境不在默认位置，可以指定 Python：
@@ -183,11 +193,41 @@ sudo loginctl enable-linger "$USER"
 VENV_PYTHON=/path/to/.venv/bin/python bash scripts/install_feishu_bot_service.sh
 ```
 
-常用维护命令：
+查看服务当前状态和后台信息：
 
 ```bash
-systemctl --user status arxiv-feishu-bot.service
+systemctl --user status arxiv-feishu-bot.service --no-pager -l
+```
+
+这条命令会显示服务是否在线、主进程 PID、最近启动时间、重启情况、资源占用和最近几行后台日志。常见字段含义：
+
+```text
+Active: active (running)   表示正在运行
+Active: failed             表示启动失败或运行中崩溃
+Main PID: 12345            当前后台机器人进程 ID
+```
+
+只看机器可读的关键状态：
+
+```bash
+systemctl --user show arxiv-feishu-bot.service -p ActiveState -p SubState -p MainPID -p ExecMainStartTimestamp -p NRestarts
+```
+
+查看最近 80 行后台日志：
+
+```bash
+journalctl --user -u arxiv-feishu-bot.service -n 80 --no-pager
+```
+
+实时查看日志：
+
+```bash
 journalctl --user -u arxiv-feishu-bot.service -f
+```
+
+重启或停止服务：
+
+```bash
 systemctl --user restart arxiv-feishu-bot.service
 systemctl --user stop arxiv-feishu-bot.service
 ```
@@ -196,6 +236,31 @@ systemctl --user stop arxiv-feishu-bot.service
 
 ```bash
 systemctl --user restart arxiv-feishu-bot.service
+```
+
+如果当前机器没有可用的用户级 `systemd`，也可以用 `nohup` 临时后台运行。下面是一条命令版本，关闭终端后仍会继续运行，但不会自动开机重启，也没有 `systemd` 的崩溃自动拉起能力：
+
+```bash
+mkdir -p logs; nohup ./.venv/bin/python -m src.feishu_bot >> logs/feishu-bot.log 2>&1 & echo $! > logs/feishu-bot.pid
+```
+
+检查 `nohup` 方式是否还在运行，并查看后台进程信息：
+
+```bash
+ps -fp "$(cat logs/feishu-bot.pid)" || echo "not running"
+```
+
+查看 `nohup` 后台日志：
+
+```bash
+tail -n 80 logs/feishu-bot.log
+tail -f logs/feishu-bot.log
+```
+
+停止 `nohup` 后台进程：
+
+```bash
+kill "$(cat logs/feishu-bot.pid)"
 ```
 
 ## 5. 使用规则
